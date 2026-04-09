@@ -69,12 +69,14 @@ app.use((err, req, res, next) => {
 });
 
 // ──────────────────────────────────────────────
-// Start Server
+// Initialize Firebase on load
 // ──────────────────────────────────────────────
-async function start() {
-  // Initialize Firebase
-  initializeFirebase();
+initializeFirebase();
 
+// ──────────────────────────────────────────────
+// Start Server (local dev only, not on Vercel)
+// ──────────────────────────────────────────────
+if (!process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log('');
     console.log('┌─────────────────────────────────────────┐');
@@ -91,4 +93,5 @@ async function start() {
   });
 }
 
-start();
+// Export for Vercel serverless
+module.exports = app;
