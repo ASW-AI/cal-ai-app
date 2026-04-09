@@ -3,42 +3,36 @@
 // ──────────────────────────────────────────────
 const express = require('express');
 const router = express.Router();
+const { requireAuth } = require('../middleware/auth');
 const { getLogs, getDailySummary } = require('../services/firestore');
 const { successResponse, errorResponse, formatDateIST } = require('../utils/helpers');
 
 /**
  * GET /api/history
- * Returns past food logs with optional date filter
- *
- * Query params:
- *   - date: YYYY-MM-DD (optional, defaults to today in IST)
- *   - all: "true" to get all logs (no date filter)
- *
- * Response: { success, data: { logs: [...], dailySummary: {...}, date } }
+ * Returns past food logs with optional date filter.
+ * Requires authentication. Scoped to current user.
  */
-router.get('/', async (req, res) => {
+router.get('/', requireAuth, async (req, res) => {
   try {
     const { date, all } = req.query;
+    const userId = req.user.uid;
 
     let filterDate = null;
 
     if (all === 'true') {
-      // No date filter — return all logs
       filterDate = null;
     } else if (date) {
-      // Validate date format
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         return res.status(400).json(errorResponse('Invalid date format. Use YYYY-MM-DD.', 400));
       }
       filterDate = date;
     } else {
-      // Default to today (IST)
       filterDate = formatDateIST();
     }
 
-    const logs = await getLogs(filterDate);
+    const logs = await getLogs(filterDate, userId);
     const dailySummary = filterDate
-      ? await getDailySummary(filterDate)
+      ? await getDailySummary(filterDate, userId)
       : calculateSummary(logs);
 
     return res.status(200).json(successResponse({

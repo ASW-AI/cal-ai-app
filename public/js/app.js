@@ -54,8 +54,25 @@
     checkServerHealth();
     setupEventListeners();
     setupDateInput();
-    loadHistory();
     setInterval(checkServerHealth, 30000);
+
+    // Initialize Auth — load history only after auth
+    CalAIAuth.init((isLoggedIn, user) => {
+      if (isLoggedIn) {
+        showToast(`Welcome, ${user.displayName || user.email}! 🍛`, 'success');
+        loadHistory();
+      }
+    });
+  }
+
+  // ──────── AUTH HEADER HELPER ──────────
+  function getAuthHeaders() {
+    const token = CalAIAuth.getToken();
+    const headers = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
   }
 
   // ──────── SERVER HEALTH CHECK ──────────
@@ -155,14 +172,12 @@
   }
 
   function handleFile(file) {
-    // Validate type
     const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
     if (!validTypes.includes(file.type)) {
       showToast('Please select a JPEG, PNG, or WebP image.', 'error');
       return;
     }
 
-    // Validate size (10MB)
     if (file.size > 10 * 1024 * 1024) {
       showToast('Image must be under 10MB.', 'error');
       return;
@@ -170,7 +185,6 @@
 
     selectedFile = file;
 
-    // Show preview
     const reader = new FileReader();
     reader.onload = (e) => {
       previewImage.src = e.target.result;
@@ -195,6 +209,11 @@
   async function analyzeFood() {
     if (!selectedFile || isAnalyzing) return;
 
+    if (!CalAIAuth.isAuthenticated()) {
+      showToast('Please sign in first.', 'error');
+      return;
+    }
+
     isAnalyzing = true;
     const btnText = analyzeBtn.querySelector('.btn__text');
     const btnIcon = analyzeBtn.querySelector('.btn__icon');
@@ -212,20 +231,23 @@
 
       const res = await fetch('/api/analyze', {
         method: 'POST',
+        headers: getAuthHeaders(),
         body: formData,
       });
 
       const data = await res.json();
 
+      if (res.status === 401) {
+        showToast('Session expired. Please sign in again.', 'error');
+        return;
+      }
+
       if (!res.ok || !data.success) {
         throw new Error(data.message || 'Analysis failed');
       }
 
-      // Display results
       displayResults(data.data);
       showToast(`🍛 Detected: ${data.data.food}`, 'success');
-
-      // Refresh history
       loadHistory();
 
     } catch (error) {
@@ -243,32 +265,25 @@
   // ──────── DISPLAY RESULTS ──────────
   function displayResults(data) {
     resultSection.hidden = false;
-
-    // Animate into view
     resultSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
 
-    // Food info
     resultFood.textContent = data.food;
     resultCategory.textContent = data.category || 'Food';
     resultServing.textContent = data.serving;
 
-    // Source badge
     resultSource.textContent = data.source === 'ai' ? '🤖 AI' : '📊 Database';
     resultSource.className = `badge ${data.source === 'ai' ? 'badge--ai' : 'badge--fallback'}`;
 
-    // Confidence ring
     const confidence = Math.round((data.confidence || 0) * 100);
     confidenceValue.textContent = `${confidence}%`;
     confidenceRingFill.setAttribute('stroke-dasharray', `${confidence}, 100`);
     confidenceRingFill.style.stroke = confidence > 70 ? '#22c55e' : confidence > 40 ? '#f59e0b' : '#ef4444';
 
-    // Nutrition with animated counters
     animateCounter(resultCalories, data.nutrition.calories);
     animateCounter(resultProtein, data.nutrition.protein);
     animateCounter(resultCarbs, data.nutrition.carbs);
     animateCounter(resultFat, data.nutrition.fat);
 
-    // AI suggestions
     if (data.aiSuggestions && data.aiSuggestions.length > 1) {
       aiSuggestionsContainer.hidden = false;
       aiSuggestionsList.innerHTML = data.aiSuggestions
@@ -289,16 +304,10 @@
     function update(currentTime) {
       const elapsed = currentTime - startTime;
       const progress = Math.min(elapsed / duration, 1);
-
-      // Ease out cubic
       const eased = 1 - Math.pow(1 - progress, 3);
       const current = Math.round(start + (target - start) * eased);
-
       el.textContent = current;
-
-      if (progress < 1) {
-        requestAnimationFrame(update);
-      }
+      if (progress < 1) requestAnimationFrame(update);
     }
 
     requestAnimationFrame(update);
@@ -307,24 +316,18 @@
   // ──────── FOOD CATEGORY EMOJI ──────────
   function getCategoryEmoji(category) {
     const emojis = {
-      'Bread': '🫓',
-      'Rice': '🍚',
-      'Dal': '🥘',
-      'Curry': '🍛',
-      'Non-Veg': '🍗',
-      'South Indian': '🥞',
-      'Snack': '🥟',
-      'Sweet': '🍮',
-      'Beverage': '🍵',
-      'Breakfast': '🥣',
-      'Starter': '🧆',
-      'Unknown': '🍽️',
+      'Bread': '🫓', 'Rice': '🍚', 'Dal': '🥘', 'Curry': '🍛',
+      'Non-Veg': '🍗', 'South Indian': '🥞', 'Snack': '🥟',
+      'Sweet': '🍮', 'Beverage': '🍵', 'Breakfast': '🥣',
+      'Starter': '🧆', 'Unknown': '🍽️',
     };
     return emojis[category] || '🍽️';
   }
 
   // ──────── LOAD HISTORY ──────────
   async function loadHistory(date = null, all = false) {
+    if (!CalAIAuth.isAuthenticated()) return;
+
     try {
       let url = '/api/history';
       const params = new URLSearchParams();
@@ -335,13 +338,12 @@
         params.set('date', date);
       }
 
-      if (params.toString()) {
-        url += `?${params.toString()}`;
-      }
+      if (params.toString()) url += `?${params.toString()}`;
 
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: getAuthHeaders() });
       const data = await res.json();
 
+      if (res.status === 401) return;
       if (!data.success) throw new Error(data.message);
 
       renderHistory(data.data.logs);
@@ -400,7 +402,6 @@
   // ──────── UPDATE SUMMARY ──────────
   function updateSummary(summary) {
     if (!summary) return;
-
     animateCounter(summaryCalories, summary.totalCalories);
     summaryProtein.textContent = `${summary.totalProtein}g`;
     summaryCarbs.textContent = `${summary.totalCarbs}g`;
@@ -413,8 +414,6 @@
     toast.className = `toast toast--${type}`;
     toast.textContent = message;
     toastContainer.appendChild(toast);
-
-    // Auto remove after 4 seconds
     setTimeout(() => {
       toast.classList.add('toast--out');
       setTimeout(() => toast.remove(), 300);
@@ -427,18 +426,14 @@
     try {
       const d = new Date(isoString);
       return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-    } catch {
-      return '';
-    }
+    } catch { return ''; }
   }
 
   function formatDisplayDate(dateStr) {
     try {
       const d = new Date(dateStr + 'T00:00:00');
       return d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    } catch {
-      return dateStr;
-    }
+    } catch { return dateStr; }
   }
 
   function escapeHtml(str) {

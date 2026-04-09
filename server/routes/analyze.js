@@ -4,6 +4,7 @@
 const express = require('express');
 const router = express.Router();
 const upload = require('../middleware/upload');
+const { requireAuth } = require('../middleware/auth');
 const { classifyImage } = require('../services/huggingface');
 const { lookupNutrition } = require('../services/nutrition');
 const { saveLog } = require('../services/firestore');
@@ -12,20 +13,16 @@ const { successResponse, errorResponse } = require('../utils/helpers');
 /**
  * POST /api/analyze
  * Accept a food image and return nutritional analysis
- *
- * Body: multipart/form-data
- *   - image: File (JPEG, PNG, WebP — max 10MB)
- *
- * Response: { success, data: { food, confidence, nutrition, serving, source, id, timestamp } }
+ * Requires authentication.
  */
-router.post('/', upload.single('image'), async (req, res) => {
+router.post('/', requireAuth, upload.single('image'), async (req, res) => {
   try {
     // Validate file
     if (!req.file) {
       return res.status(400).json(errorResponse('No image file provided. Send a file with field name "image".', 400));
     }
 
-    console.log(`📸 Received image: ${req.file.originalname} (${(req.file.size / 1024).toFixed(1)} KB)`);
+    console.log(`📸 [${req.user.email}] Received image: ${req.file.originalname} (${(req.file.size / 1024).toFixed(1)} KB)`);
 
     let aiResult = null;
     let source = 'fallback';
@@ -56,8 +53,8 @@ router.post('/', upload.single('image'), async (req, res) => {
       aiSuggestions: aiResult ? aiResult.allResults : [],
     };
 
-    // Step 4: Save to Firestore
-    const savedLog = await saveLog(analysisData);
+    // Step 4: Save to Firestore (scoped to user)
+    const savedLog = await saveLog(analysisData, req.user.uid);
 
     // Step 5: Return response
     return res.status(200).json(successResponse({
